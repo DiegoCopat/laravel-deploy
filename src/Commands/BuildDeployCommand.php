@@ -228,21 +228,39 @@ HTACCESS;
 
         if (empty(trim($statusProcess->getOutput()))) {
             $this->warn('  Nessuna modifica da committare.');
+        } else {
+            // Commit
+            $message = $this->argument('message')
+                ?? 'build: deploy ' . now()->format('Y-m-d H:i');
+            $this->runProcess(['git', 'commit', '-m', $message], 'git commit');
+        }
+
+        // Push: anche senza un commit nuovo, perché quelli fatti prima a mano devono comunque partire.
+        if ($this->option('skip-push')) {
+            $this->warn('  Push saltato (--skip-push).');
             return;
         }
 
-        // Commit
-        $message = $this->argument('message')
-            ?? 'build: deploy ' . now()->format('Y-m-d H:i');
-        $this->runProcess(['git', 'commit', '-m', $message], 'git commit');
-
-        // Push
-        if (!$this->option('skip-push')) {
-            $this->runProcess(['git', 'push', 'origin', $branch], "git push origin {$branch}");
-            $this->info("  Push completato su <fg=green>{$branch}</>.");
-        } else {
-            $this->warn('  Push saltato (--skip-push).');
+        $daCaricare = $this->commitDaCaricare($branch);
+        if ($daCaricare === 0) {
+            $this->info("  Niente da caricare: <fg=green>{$branch}</> è già allineato con origin.");
+            return;
         }
+
+        $this->runProcess(['git', 'push', 'origin', $branch], "git push origin {$branch}");
+        $this->info('  Push completato su <fg=green>' . $branch . '</>' . ($daCaricare === null ? '.' : " ({$daCaricare} commit)."));
+    }
+
+    /**
+     * Quanti commit del branch non sono ancora su origin; null se non si sa (branch nuovo, origin mai letto).
+     */
+    private function commitDaCaricare(string $branch): ?int
+    {
+        $process = new Process(['git', 'rev-list', '--count', "origin/{$branch}..HEAD"]);
+        $process->setWorkingDirectory(base_path());
+        $process->run();
+
+        return $process->isSuccessful() ? (int) trim($process->getOutput()) : null;
     }
 
     private function runProcess(array $command, string $label): void
